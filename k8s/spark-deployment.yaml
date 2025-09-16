@@ -1,0 +1,57 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spark-streaming
+  namespace: anomaly-detection
+  labels:
+    app: spark-streaming
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spark-streaming
+  template:
+    metadata:
+      labels:
+        app: spark-streaming
+    spec:
+      containers:
+      - name: spark-streaming
+        image: anomaly-detection-stream-processor:latest
+        imagePullPolicy: Never  # Use local image
+        ports:
+        - containerPort: 4040
+        env:
+        - name: KAFKA_BOOTSTRAP_SERVERS
+          value: "kafka:9092"
+        - name: INPUT_TOPIC
+          value: "iot-sensor-data"
+        - name: OUTPUT_TOPIC
+          value: "processed-anomalies"
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+        volumeMounts:
+        - name: checkpoint-storage
+          mountPath: /tmp/checkpoint
+      volumes:
+      - name: checkpoint-storage
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark-streaming
+  namespace: anomaly-detection
+spec:
+  selector:
+    app: spark-streaming
+  ports:
+  - port: 4040
+    targetPort: 4040
+  type: NodePort

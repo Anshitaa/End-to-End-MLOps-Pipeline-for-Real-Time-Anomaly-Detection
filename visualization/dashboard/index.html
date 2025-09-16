@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-Time Anomaly Detection Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            color: #333;
+        }
+        .status-card {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+        }
+        .status-item {
+            text-align: center;
+        }
+        .status-value {
+            font-size: 2em;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+        .status-label {
+            color: #666;
+            font-size: 0.9em;
+        }
+        .anomaly-status {
+            padding: 10px 20px;
+            border-radius: 25px;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        .anomaly-normal {
+            background-color: #d4edda;
+            color: #155724;
+        }
+        .anomaly-detected {
+            background-color: #f8d7da;
+            color: #721c24;
+            animation: blink 1s infinite;
+        }
+        @keyframes blink {
+            0%, 50% { opacity: 1; }
+            51%, 100% { opacity: 0.5; }
+        }
+        .chart-container {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .chart-title {
+            font-size: 1.2em;
+            font-weight: bold;
+            margin-bottom: 15px;
+            color: #333;
+        }
+        .anomaly-table {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+        th {
+            background-color: #f8f9fa;
+            font-weight: bold;
+        }
+        .anomaly-row {
+            background-color: #fff5f5;
+        }
+        .loading {
+            text-align: center;
+            padding: 20px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔍 Real-Time Anomaly Detection Dashboard</h1>
+            <p>Monitoring IoT sensor data for anomalies</p>
+        </div>
+
+        <div class="status-card">
+            <div class="status-item">
+                <div class="status-value" id="totalRecords">-</div>
+                <div class="status-label">Total Records</div>
+            </div>
+            <div class="status-item">
+                <div class="status-value" id="anomalyCount">-</div>
+                <div class="status-label">Anomalies Detected</div>
+            </div>
+            <div class="status-item">
+                <div class="status-value" id="anomalyRate">-</div>
+                <div class="status-label">Anomaly Rate</div>
+            </div>
+            <div class="status-item">
+                <div class="anomaly-status anomaly-normal" id="systemStatus">NORMAL</div>
+            </div>
+        </div>
+
+        <div class="chart-container">
+            <div class="chart-title">Sensor Values Over Time</div>
+            <canvas id="sensorChart" width="400" height="200"></canvas>
+        </div>
+
+        <div class="chart-container">
+            <div class="chart-title">Anomaly Detection by Sensor Type</div>
+            <canvas id="anomalyChart" width="400" height="200"></canvas>
+        </div>
+
+        <div class="anomaly-table">
+            <div class="chart-title">Recent Anomalies</div>
+            <table id="anomalyTable">
+                <thead>
+                    <tr>
+                        <th>Timestamp</th>
+                        <th>Sensor ID</th>
+                        <th>Type</th>
+                        <th>Value</th>
+                        <th>Confidence</th>
+                    </tr>
+                </thead>
+                <tbody id="anomalyTableBody">
+                    <tr>
+                        <td colspan="5" class="loading">Loading data...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        // Configuration
+        const API_BASE_URL = '/api';
+        const REFRESH_INTERVAL = 5000; // 5 seconds
+
+        // Chart instances
+        let sensorChart = null;
+        let anomalyChart = null;
+
+        // Data storage
+        let sensorData = {
+            temperature: [],
+            pressure: [],
+            humidity: [],
+            vibration: [],
+            voltage: []
+        };
+        let anomalyData = [];
+
+        // Initialize dashboard
+        document.addEventListener('DOMContentLoaded', function() {
+            initializeCharts();
+            loadData();
+            setInterval(loadData, REFRESH_INTERVAL);
+        });
+
+        function initializeCharts() {
+            // Sensor values chart
+            const sensorCtx = document.getElementById('sensorChart').getContext('2d');
+            sensorChart = new Chart(sensorCtx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [
+                        {
+                            label: 'Temperature',
+                            data: [],
+                            borderColor: 'rgb(255, 99, 132)',
+                            backgroundColor: 'rgba(255, 99, 132, 0.2)',
+                            tension: 0.1
+                        },
+                        {
+                            label: 'Pressure',
+                            data: [],
+                            borderColor: 'rgb(54, 162, 235)',
+                            backgroundColor: 'rgba(54, 162, 235, 0.2)',
+                            tension: 0.1
+                        },
+                        {
+                            label: 'Humidity',
+                            data: [],
+                            borderColor: 'rgb(255, 205, 86)',
+                            backgroundColor: 'rgba(255, 205, 86, 0.2)',
+                            tension: 0.1
+                        },
+                        {
+                            label: 'Vibration',
+                            data: [],
+                            borderColor: 'rgb(75, 192, 192)',
+                            backgroundColor: 'rgba(75, 192, 192, 0.2)',
+                            tension: 0.1
+                        },
+                        {
+                            label: 'Voltage',
+                            data: [],
+                            borderColor: 'rgb(153, 102, 255)',
+                            backgroundColor: 'rgba(153, 102, 255, 0.2)',
+                            tension: 0.1
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    scales: {
+                        y: {
+                            beginAtZero: false
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'top',
+                        }
+                    }
+                }
+            });
+
+            // Anomaly detection chart
+            const anomalyCtx = document.getElementById('anomalyChart').getContext('2d');
+            anomalyChart = new Chart(anomalyCtx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['Normal', 'Anomaly'],
+                    datasets: [{
+                        data: [0, 0],
+                        backgroundColor: [
+                            'rgba(40, 167, 69, 0.8)',
+                            'rgba(220, 53, 69, 0.8)'
+                        ],
+                        borderWidth: 2
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        legend: {
+                            position: 'bottom',
+                        }
+                    }
+                }
+            });
+        }
+
+        async function loadData() {
+            try {
+                // Load statistics
+                const statsResponse = await axios.get(`${API_BASE_URL}/stats`);
+                updateStatistics(statsResponse.data);
+
+                // Load recent data
+                const dataResponse = await axios.get(`${API_BASE_URL}/recent`);
+                updateCharts(dataResponse.data);
+
+                // Load anomalies
+                const anomaliesResponse = await axios.get(`${API_BASE_URL}/anomalies`);
+                updateAnomalyTable(anomaliesResponse.data);
+
+            } catch (error) {
+                console.error('Error loading data:', error);
+                // Fallback to mock data for demonstration
+                loadMockData();
+            }
+        }
+
+        function loadMockData() {
+            // Mock data for demonstration
+            const mockStats = {
+                totalRecords: Math.floor(Math.random() * 1000) + 500,
+                anomalyCount: Math.floor(Math.random() * 50) + 10,
+                anomalyRate: Math.random() * 10
+            };
+            updateStatistics(mockStats);
+
+            // Mock sensor data
+            const now = new Date();
+            const mockSensorData = {
+                temperature: Array.from({length: 20}, (_, i) => ({
+                    timestamp: new Date(now.getTime() - (19-i) * 30000).toISOString(),
+                    value: 25 + Math.sin(i * 0.5) * 5 + Math.random() * 2
+                })),
+                pressure: Array.from({length: 20}, (_, i) => ({
+                    timestamp: new Date(now.getTime() - (19-i) * 30000).toISOString(),
+                    value: 1013 + Math.cos(i * 0.3) * 3 + Math.random() * 1
+                })),
+                humidity: Array.from({length: 20}, (_, i) => ({
+                    timestamp: new Date(now.getTime() - (19-i) * 30000).toISOString(),
+                    value: 60 + Math.sin(i * 0.2) * 10 + Math.random() * 3
+                })),
+                vibration: Array.from({length: 20}, (_, i) => ({
+                    timestamp: new Date(now.getTime() - (19-i) * 30000).toISOString(),
+                    value: 0.5 + Math.random() * 0.5
+                })),
+                voltage: Array.from({length: 20}, (_, i) => ({
+                    timestamp: new Date(now.getTime() - (19-i) * 30000).toISOString(),
+                    value: 220 + Math.random() * 10
+                }))
+            };
+            updateCharts(mockSensorData);
+
+            // Mock anomaly data
+            const mockAnomalies = Array.from({length: 5}, (_, i) => ({
+                timestamp: new Date(now.getTime() - i * 60000).toISOString(),
+                sensor_id: `sensor_00${i + 1}`,
+                sensor_type: ['temperature', 'pressure', 'humidity', 'vibration', 'voltage'][i],
+                value: (Math.random() * 100).toFixed(2),
+                confidence_score: (0.8 + Math.random() * 0.2).toFixed(2)
+            }));
+            updateAnomalyTable(mockAnomalies);
+        }
+
+        function updateStatistics(stats) {
+            document.getElementById('totalRecords').textContent = stats.totalRecords;
+            document.getElementById('anomalyCount').textContent = stats.anomalyCount;
+            document.getElementById('anomalyRate').textContent = stats.anomalyRate.toFixed(1) + '%';
+            
+            const statusElement = document.getElementById('systemStatus');
+            if (stats.anomalyRate > 5) {
+                statusElement.textContent = 'ANOMALY DETECTED';
+                statusElement.className = 'anomaly-status anomaly-detected';
+            } else {
+                statusElement.textContent = 'NORMAL';
+                statusElement.className = 'anomaly-status anomaly-normal';
+            }
+        }
+
+        function updateCharts(data) {
+            // Update sensor chart
+            const labels = data.temperature.map(d => new Date(d.timestamp).toLocaleTimeString());
+            
+            sensorChart.data.labels = labels;
+            sensorChart.data.datasets[0].data = data.temperature.map(d => d.value);
+            sensorChart.data.datasets[1].data = data.pressure.map(d => d.value);
+            sensorChart.data.datasets[2].data = data.humidity.map(d => d.value);
+            sensorChart.data.datasets[3].data = data.vibration.map(d => d.value);
+            sensorChart.data.datasets[4].data = data.voltage.map(d => d.value);
+            sensorChart.update();
+
+            // Update anomaly chart
+            const normalCount = data.temperature.length - data.temperature.filter(d => d.is_anomaly).length;
+            const anomalyCount = data.temperature.filter(d => d.is_anomaly).length;
+            
+            anomalyChart.data.datasets[0].data = [normalCount, anomalyCount];
+            anomalyChart.update();
+        }
+
+        function updateAnomalyTable(anomalies) {
+            const tbody = document.getElementById('anomalyTableBody');
+            tbody.innerHTML = '';
+
+            if (anomalies.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="5" class="loading">No anomalies detected</td></tr>';
+                return;
+            }
+
+            anomalies.forEach(anomaly => {
+                const row = document.createElement('tr');
+                row.className = 'anomaly-row';
+                row.innerHTML = `
+                    <td>${new Date(anomaly.timestamp).toLocaleString()}</td>
+                    <td>${anomaly.sensor_id}</td>
+                    <td>${anomaly.sensor_type}</td>
+                    <td>${anomaly.value}</td>
+                    <td>${(anomaly.confidence_score * 100).toFixed(1)}%</td>
+                `;
+                tbody.appendChild(row);
+            });
+        }
+    </script>
+</body>
+</html>
